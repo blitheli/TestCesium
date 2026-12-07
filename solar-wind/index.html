@@ -1,0 +1,418 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>光伏 / 风电</title>
+  <script src="https://cesium.com/downloads/cesiumjs/releases/1.140/Build/Cesium/Cesium.js"></script>
+  <link href="https://cesium.com/downloads/cesiumjs/releases/1.140/Build/Cesium/Widgets/widgets.css" rel="stylesheet" />
+  <style>
+    html, body, #cesiumContainer {
+      width: 100%;
+      height: 100%;
+      margin: 0;
+      padding: 0;
+      overflow: hidden;
+    }
+
+    #panel {
+      position: absolute;
+      top: 12px;
+      left: 12px;
+      z-index: 10;
+      width: min(420px, calc(100vw - 24px));
+      max-height: calc(100% - 24px);
+      overflow: auto;
+      padding: 12px 14px 14px;
+      border-radius: 8px;
+      background: rgba(16, 18, 24, 0.88);
+      color: #f4f7fb;
+      font-family: "Microsoft YaHei", "PingFang SC", "Noto Sans CJK SC", sans-serif;
+      font-size: 13px;
+      line-height: 1.45;
+      box-shadow: 0 12px 40px rgba(0, 0, 0, 0.28);
+    }
+
+    h1 {
+      margin: 0 0 6px;
+      font-size: 16px;
+    }
+
+    p {
+      margin: 0 0 8px;
+      color: #c5ceda;
+    }
+
+    #message {
+      min-height: 1.2em;
+      margin: 0 0 8px;
+      white-space: pre-wrap;
+    }
+
+    #message.error { color: #ffb4b4; }
+    #message.ok { color: #b6f3d8; }
+
+    label {
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+      margin-bottom: 8px;
+      color: #d5deea;
+      font-size: 12px;
+    }
+
+    input[type="text"], input[type="number"], select {
+      width: 100%;
+      box-sizing: border-box;
+      border: 1px solid rgba(255, 255, 255, 0.18);
+      border-radius: 6px;
+      background: rgba(255, 255, 255, 0.06);
+      color: #f4f7fb;
+      font: inherit;
+      padding: 6px 8px;
+    }
+
+    .checks, .actions, .legend {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px 12px;
+      margin: 0 0 8px;
+    }
+
+    .checks label, .legend span {
+      flex-direction: row;
+      align-items: center;
+      gap: 6px;
+      margin: 0;
+    }
+
+    button {
+      border: 1px solid rgba(255, 255, 255, 0.2);
+      border-radius: 6px;
+      background: rgba(255, 255, 255, 0.08);
+      color: #f4f7fb;
+      font: inherit;
+      padding: 6px 10px;
+      cursor: pointer;
+    }
+
+    button:hover, button:focus-visible {
+      border-color: #8ef0d2;
+      outline: none;
+    }
+
+    button:disabled {
+      opacity: 0.45;
+      cursor: not-allowed;
+    }
+
+    #status, #detail {
+      margin: 0;
+      color: #d5deea;
+      font-family: Consolas, "Courier New", monospace;
+      font-size: 12px;
+      white-space: pre-wrap;
+    }
+
+    #detail {
+      margin-top: 8px;
+      padding-top: 8px;
+      border-top: 1px solid rgba(255, 255, 255, 0.12);
+    }
+
+    .swatch {
+      display: inline-block;
+      width: 10px;
+      height: 10px;
+      border-radius: 2px;
+    }
+  </style>
+</head>
+<body>
+  <div id="cesiumContainer"></div>
+  <aside id="panel">
+    <h1>光伏 / 风电</h1>
+    <p id="proxy">正在检查本地开发代理...</p>
+    <p id="message"></p>
+    <label>
+      filter (多条件用英文逗号 AND, in 的多值用 |)
+      <input id="filter" type="text" value="adm_city:eq:北京市" spellcheck="false" />
+    </label>
+    <label>
+      limit (抽稀时不超过 30000, 不抽稀不超过 2000)
+      <input id="limit" type="number" min="1" max="30000" value="3000" />
+    </label>
+    <div class="checks">
+      <label><input id="useBbox" type="checkbox" checked /> 当前视口 bbox</label>
+      <label><input id="decimate" type="checkbox" checked /> decimate</label>
+      <label><input id="autoRefresh" type="checkbox" checked /> 视口刷新</label>
+      <label><input id="ignorePoints" type="checkbox" /> 点选时让开点</label>
+    </div>
+    <div class="checks">
+      <label><input id="solarFace" type="checkbox" checked /> 光伏面</label>
+      <label><input id="solarPoint" type="checkbox" checked /> 光伏点</label>
+      <label><input id="windFace" type="checkbox" checked /> 风电面</label>
+      <label><input id="windPoint" type="checkbox" checked /> 风电点</label>
+      <label><input id="grwFace" type="checkbox" /> GRW 面</label>
+    </div>
+    <div class="actions">
+      <button type="button" id="query">查询</button>
+      <button type="button" id="clear">清除</button>
+      <button type="button" id="tiles">尝试 3D Tiles</button>
+      <button type="button" id="grid" disabled title="输电线本次未接入">输电线</button>
+    </div>
+    <div class="legend">
+      <span><i class="swatch" style="background:#4e9f3d"></i>光伏地面</span>
+      <span><i class="swatch" style="background:#f6c85f"></i>光伏屋顶</span>
+      <span><i class="swatch" style="background:#e67e22"></i>光伏点</span>
+      <span><i class="swatch" style="background:#1f78b4"></i>风电</span>
+    </div>
+    <p>筛选字段需被勾选的表同时拥有. 行政区用 adm_*, 不要把国界写成 bbox. 点的容量/状态筛选请只勾点.</p>
+    <pre id="status"></pre>
+    <pre id="detail">点击面或点后, 按 __ext 反查站点或风点.</pre>
+  </aside>
+  <script type="module">
+    import { createSolarWindLayers } from "./solar-wind-layers.js";
+    import { parseWkb } from "./wkb.js";
+
+    Cesium.Ion.defaultAccessToken = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJqdGkiOiI4M2ZhYzM4My1lN2NhLTRjNTktODY1OC1jZDdmOTU3Y2ZjMGEiLCJpZCI6MTMwNTAsInNjb3BlcyI6WyJhc3IiLCJnYyJdLCJpYXQiOjE1NjI0NzA5NzB9.rRTs6chsWJdo9KNYe5VjJj2fUzMHeniIJvFQOd0aLJU";
+
+    const viewer = new Cesium.Viewer("cesiumContainer", {
+      animation: false,
+      timeline: false,
+      infoBox: false,
+      geocoder: false,
+      navigationHelpButton: false,
+      sceneModePicker: false,
+    });
+    viewer.scene.globe.depthTestAgainstTerrain = false;
+    viewer.camera.setView({
+      destination: Cesium.Rectangle.fromDegrees(115.7, 39.4, 117.2, 40.4),
+    });
+
+    const messageEl = document.getElementById("message");
+    const statusEl = document.getElementById("status");
+    const detailEl = document.getElementById("detail");
+    const proxyEl = document.getElementById("proxy");
+
+    function getApiKey() {
+      return window.__SOLAR_API_KEY || "";
+    }
+
+    function setMessage(text, isError) {
+      messageEl.textContent = text || "";
+      messageEl.className = isError ? "error" : text ? "ok" : "";
+    }
+
+    const FIELD_LABELS = [
+      ["site_id", "site_id"],
+      ["name", "名称"],
+      ["fid", "fid"],
+      ["point_id", "point_id"],
+      ["wind_point_id", "wind_point_id"],
+      ["capacity_mw", "capacity_mw"],
+      ["status", "status"],
+      ["start_year", "start_year"],
+      ["owner", "owner"],
+      ["n_units", "n_units"],
+      ["source_combo", "source_combo"],
+      ["adm_country", "国家"],
+      ["adm_province", "省"],
+      ["adm_city", "市"],
+      ["adm_county", "区县"],
+    ];
+
+    function routeText(ext) {
+      if (!ext) return "";
+      if (ext.type === "point" && ext.domain === "wind") {
+        return `GET /api/v1/query/wind_point_master?filter=fid:eq:${ext.fid}&limit=1`;
+      }
+      if (ext.type === "point") return `GET /api/v1/points/by-fid/${ext.fid}`;
+      if (ext.type === "grw") return `GET /api/v1/geometries/solar:grw:${ext.grw_fid}`;
+      if (ext.type === "wind_face") return `GET /api/v1/sites/wind:site:C-${ext.farm_id}`;
+      if (ext.type === "face") return `GET /api/v1/geometries/solar:geom:${ext.face_id}`;
+      return ext.type || "";
+    }
+
+    function linesFor(record, ext, title) {
+      const lines = [title, `路由: ${routeText(ext)}`, `__ext: ${JSON.stringify(ext)}`];
+      for (const [key, label] of FIELD_LABELS) {
+        if (record && record[key] != null && record[key] !== "") lines.push(`${label}: ${record[key]}`);
+      }
+      const geometries = record && record.geometries && record.geometries.items;
+      const phases = record && record.phases && record.phases.items;
+      if (Array.isArray(geometries)) lines.push(`geometries: ${geometries.length}`);
+      if (Array.isArray(phases)) lines.push(`phases: ${phases.length}`);
+      return lines.join("\n");
+    }
+
+    const layers = createSolarWindLayers({
+      viewer,
+      apiBase: `${location.origin}/solar-api/api`,
+      tileBase: `${location.origin}/solar-api`,
+      getApiKey,
+      parseWkb,
+      onSite(site, ext) {
+        detailEl.textContent = linesFor(site, ext, ext.type === "point" ? "光伏点 -> 站点" : "站点");
+        setMessage("已打开站点面板.", false);
+      },
+      onWindPoint(point, ext) {
+        detailEl.textContent = linesFor(point, ext, "风点");
+        setMessage("已打开风点面板.", false);
+      },
+      onError(error) {
+        setMessage(error && error.message ? error.message : String(error), true);
+      },
+    });
+    layers.installClick();
+
+    let suspendRefresh = false;
+    let queried = false;
+    let queryController = null;
+
+    const stopRefresh = layers.installViewportRefresh(async (bbox) => {
+      if (suspendRefresh || !document.getElementById("autoRefresh").checked || !queried) return;
+      await runQuery({ bbox, fly: false });
+    });
+
+    document.getElementById("ignorePoints").addEventListener("change", (event) => {
+      layers.setIgnorePoints(event.target.checked);
+    });
+
+    function selectedLimit() {
+      const decimate = document.getElementById("decimate").checked;
+      const raw = Number(document.getElementById("limit").value);
+      const value = Number.isFinite(raw) && raw > 0 ? raw : decimate ? 3000 : 500;
+      return decimate ? Math.min(value, 30000) : Math.min(value, 2000);
+    }
+
+    function summarize(layer, domain) {
+      if (!layer || !layer.__query) return "";
+      const meta = layer.__query;
+      return `${domain} ${meta.collection}: total=${meta.total ?? "-"} returned=${meta.returned ?? "-"} decimated=${meta.decimated ?? "-"} drawn=${meta.drawn}`;
+    }
+
+    async function runQuery({ bbox, fly }) {
+      if (queryController) queryController.abort();
+      const controller = new AbortController();
+      queryController = controller;
+      const filter = document.getElementById("filter").value.trim() || undefined;
+      const decimate = document.getElementById("decimate").checked;
+      const limit = selectedLimit();
+      const useBbox = bbox != null || document.getElementById("useBbox").checked;
+      const box = bbox || (document.getElementById("useBbox").checked ? layers.viewportBbox() : undefined);
+      if (useBbox && !box) {
+        setMessage("当前视口没有可用 bbox. 请对准地面, 且不要跨过日期变更线.", true);
+        return;
+      }
+
+      const jobs = [];
+      const push = (domain, kind, checked, load) => {
+        if (checked) jobs.push(load().then((value) => ({ domain, kind, value })));
+        else layers.clear({ domain, kind });
+      };
+      const signal = controller.signal;
+      const common = { filter, bbox: box, decimate, signal };
+      push("solar", "face", document.getElementById("solarFace").checked, () => layers.loadFaces({ domain: "solar", limit, ...common }));
+      push("solar", "point", document.getElementById("solarPoint").checked, () => layers.loadPoints({ domain: "solar", limit: decimate ? limit : Math.min(limit, 2000), ...common }));
+      push("wind", "face", document.getElementById("windFace").checked, () => layers.loadFaces({ domain: "wind", limit, ...common }));
+      push("wind", "point", document.getElementById("windPoint").checked, () => layers.loadPoints({ domain: "wind", limit: decimate ? limit : Math.min(limit, 2000), ...common }));
+      push("grw", "face", document.getElementById("grwFace").checked, () => layers.loadFaces({ domain: "grw", limit, ...common }));
+
+      setMessage("正在查询...", false);
+      const settled = await Promise.allSettled(jobs);
+      if (controller.signal.aborted) return;
+      queried = true;
+      const lines = [];
+      const errors = [];
+      for (const item of settled) {
+        if (item.status === "rejected") {
+          if (item.reason && item.reason.name === "AbortError") continue;
+          errors.push(item.reason && item.reason.message ? item.reason.message : String(item.reason));
+          continue;
+        }
+        const layer = item.value.value;
+        if (layer) lines.push(summarize(layer, `${item.value.domain} ${item.value.kind}`));
+      }
+      lines.push(box ? `bbox: ${box}` : "bbox: (未使用)");
+      lines.push(filter ? `filter: ${filter}` : "filter: (未使用)");
+      statusEl.textContent = lines.join("\n");
+      if (errors.length) setMessage(errors.join("\n"), true);
+      else setMessage(`完成, ${lines.filter((line) => line.includes("drawn=")).length} 个图层.`, false);
+
+      if (fly) {
+        const source = layers.state.faceSources.solar || layers.state.faceSources.wind || layers.state.faceSources.grw;
+        if (source && source.entities.values.length) {
+          suspendRefresh = true;
+          try {
+            await viewer.flyTo(source);
+          } finally {
+            suspendRefresh = false;
+          }
+        }
+      }
+    }
+
+    document.getElementById("query").addEventListener("click", () => {
+      const useBbox = document.getElementById("useBbox").checked;
+      runQuery({ fly: !useBbox });
+    });
+
+    document.getElementById("clear").addEventListener("click", () => {
+      if (queryController) queryController.abort();
+      layers.clear();
+      queried = false;
+      statusEl.textContent = "";
+      detailEl.textContent = "点击面或点后, 按 __ext 反查站点或风点.";
+      setMessage("已清除光伏与风电图层.", false);
+    });
+
+    document.getElementById("tiles").addEventListener("click", async () => {
+      const domain = document.getElementById("windFace").checked && !document.getElementById("solarFace").checked ? "wind" : "solar";
+      setMessage("正在请求说明文档中的示例 3D Tiles...", false);
+      try {
+        await layers.loadFaceTiles({ domain });
+        setMessage("3D Tiles 已加入场景.", false);
+      } catch (error) {
+        setMessage(`3D Tiles 未加载. 地址是说明文档里的示例, 不是本仓库的 relay. ${error.message || error}`, true);
+      }
+    });
+
+    async function loadLocalConfig() {
+      try {
+        const response = await fetch("./config.local.js", { cache: "no-store" });
+        if (!response.ok) return false;
+        const source = await response.text();
+        new Function(source)();
+        return Boolean(getApiKey());
+      } catch {
+        return false;
+      }
+    }
+
+    const hasFileKey = await loadLocalConfig();
+    let health = null;
+    try {
+      const response = await fetch("/solar-wind-dev/health", { cache: "no-store" });
+      if (response.ok) health = await response.json();
+    } catch {
+      health = null;
+    }
+
+    if (!health) {
+      proxyEl.textContent = "未检测到开发代理. 请在仓库根目录运行: python solar-wind/dev_server.py";
+    } else if (hasFileKey) {
+      proxyEl.textContent = "开发代理已连接. 密钥来自 config.local.js, 请求头为 x-api-key.";
+    } else if (health.keyFromEnv) {
+      proxyEl.textContent = "开发代理已连接. 浏览器未配置密钥, 将由 SOLAR_API_KEY 补上 x-api-key.";
+    } else {
+      proxyEl.textContent = "开发代理已连接, 但还没有密钥. 复制 config.example.js 为 config.local.js, 或设置 SOLAR_API_KEY.";
+    }
+
+    window.addEventListener("pagehide", () => {
+      stopRefresh();
+      layers.destroy();
+    });
+  </script>
+</body>
+</html>
