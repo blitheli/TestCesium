@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>光伏 / 风电</title>
+  <title>光伏 / 风电 / 输电</title>
   <script src="https://cesium.com/downloads/cesiumjs/releases/1.140/Build/Cesium/Cesium.js"></script>
   <link href="https://cesium.com/downloads/cesiumjs/releases/1.140/Build/Cesium/Widgets/widgets.css" rel="stylesheet" />
   <style>
@@ -131,7 +131,7 @@
 <body>
   <div id="cesiumContainer"></div>
   <aside id="panel">
-    <h1>光伏 / 风电</h1>
+    <h1>光伏 / 风电 / 输电</h1>
     <p id="proxy">正在检查本地开发代理...</p>
     <p id="message"></p>
     <label>
@@ -154,20 +154,45 @@
       <label><input id="windFace" type="checkbox" checked /> 风电面</label>
       <label><input id="windPoint" type="checkbox" checked /> 风电点</label>
       <label><input id="grwFace" type="checkbox" /> GRW 面</label>
+      <label><input id="gridLine" type="checkbox" checked /> 输电线</label>
+      <label><input id="gridPoint" type="checkbox" checked /> 输电点</label>
     </div>
+    <label>
+      输电 country (ISO2, 可空, 和视口一起用)
+      <input id="gridCountry" type="text" value="" placeholder="CN" maxlength="8" spellcheck="false" />
+    </label>
+    <label>
+      输电最低电压
+      <select id="gridVoltage">
+        <option value="0">不限</option>
+        <option value="110000">110 kV</option>
+        <option value="220000" selected>220 kV</option>
+        <option value="330000">330 kV</option>
+        <option value="500000">500 kV</option>
+      </select>
+    </label>
+    <label>
+      输电线 power_value
+      <select id="gridPower">
+        <option value="line" selected>line</option>
+        <option value="cable">cable</option>
+        <option value="minor_line">minor_line</option>
+      </select>
+    </label>
     <div class="actions">
       <button type="button" id="query">查询</button>
       <button type="button" id="clear">清除</button>
       <button type="button" id="tiles">尝试 3D Tiles</button>
-      <button type="button" id="grid" disabled title="输电线本次未接入">输电线</button>
     </div>
     <div class="legend">
       <span><i class="swatch" style="background:#4e9f3d"></i>光伏地面</span>
       <span><i class="swatch" style="background:#f6c85f"></i>光伏屋顶</span>
       <span><i class="swatch" style="background:#e67e22"></i>光伏点</span>
       <span><i class="swatch" style="background:#1f78b4"></i>风电</span>
+      <span><i class="swatch" style="background:#e74c3c"></i>输电 500 kV</span>
+      <span><i class="swatch" style="background:#f1c40f"></i>输电 110 kV</span>
     </div>
-    <p>筛选字段需被勾选的表同时拥有. 行政区用 adm_*, 不要把国界写成 bbox. 点的容量/状态筛选请只勾点.</p>
+    <p>光伏/风电的 filter 不会发给输电. 输电必须用当前视口, 跨度超过 8 度就不请求. 点路径来自输电 OpenAPI, 不猜接口名.</p>
     <pre id="status"></pre>
     <pre id="detail">点击面或点后, 按 __ext 反查站点或风点.</pre>
   </aside>
@@ -199,6 +224,10 @@
       return window.__SOLAR_API_KEY || "";
     }
 
+    function getGridApiKey() {
+      return window.__GRID_API_KEY || "";
+    }
+
     function setMessage(text, isError) {
       messageEl.textContent = text || "";
       messageEl.className = isError ? "error" : text ? "ok" : "";
@@ -220,6 +249,17 @@
       ["adm_province", "省"],
       ["adm_city", "市"],
       ["adm_county", "区县"],
+      ["id", "id"],
+      ["segment_id", "segment_id"],
+      ["line_id", "line_id"],
+      ["tower_id", "tower_id"],
+      ["node_id", "node_id"],
+      ["substation_id", "substation_id"],
+      ["voltage", "voltage"],
+      ["voltage_v", "voltage_v"],
+      ["power_value", "power_value"],
+      ["country", "country"],
+      ["operator", "operator"],
     ];
 
     function routeText(ext) {
@@ -231,6 +271,9 @@
       if (ext.type === "grw") return `GET /api/v1/geometries/solar:grw:${ext.grw_fid}`;
       if (ext.type === "wind_face") return `GET /api/v1/sites/wind:site:C-${ext.farm_id}`;
       if (ext.type === "face") return `GET /api/v1/geometries/solar:geom:${ext.face_id}`;
+      if (ext.type === "grid_line" || ext.type === "grid_point") {
+        return ext.id ? `GET ${ext.path}/{id} id=${ext.id}` : `图层 ${ext.path}, 这条记录没有稳定 ID`;
+      }
       return ext.type || "";
     }
 
@@ -250,7 +293,9 @@
       viewer,
       apiBase: `${location.origin}/solar-api/api`,
       tileBase: `${location.origin}/solar-api`,
+      gridBase: `${location.origin}/grid-api`,
       getApiKey,
+      getGridApiKey,
       parseWkb,
       onSite(site, ext) {
         detailEl.textContent = linesFor(site, ext, ext.type === "point" ? "光伏点 -> 站点" : "站点");
@@ -259,6 +304,11 @@
       onWindPoint(point, ext) {
         detailEl.textContent = linesFor(point, ext, "风点");
         setMessage("已打开风点面板.", false);
+      },
+      onGrid(record, ext) {
+        const title = ext.type === "grid_point" ? "输电点" : "输电线";
+        detailEl.textContent = linesFor(record, ext, title);
+        setMessage("已打开输电信息.", false);
       },
       onError(error) {
         setMessage(error && error.message ? error.message : String(error), true);
@@ -318,6 +368,27 @@
       push("wind", "face", document.getElementById("windFace").checked, () => layers.loadFaces({ domain: "wind", limit, ...common }));
       push("wind", "point", document.getElementById("windPoint").checked, () => layers.loadPoints({ domain: "wind", limit: decimate ? limit : Math.min(limit, 2000), ...common }));
       push("grw", "face", document.getElementById("grwFace").checked, () => layers.loadFaces({ domain: "grw", limit, ...common }));
+      const wantLines = document.getElementById("gridLine").checked;
+      const wantPoints = document.getElementById("gridPoint").checked;
+      if (wantLines || wantPoints) {
+        if (!box) {
+          jobs.push(Promise.reject(new Error("输电需要当前视口 bbox.")));
+        } else {
+          jobs.push(layers.loadGrid({
+            lines: wantLines,
+            points: wantPoints,
+            bbox: box,
+            country: document.getElementById("gridCountry").value.trim(),
+            limit: Math.min(limit, 10000),
+            minV: Number(document.getElementById("gridVoltage").value) || 0,
+            powerValue: document.getElementById("gridPower").value,
+            signal,
+            refreshSpec: bbox == null,
+          }).then((value) => ({ domain: "grid", kind: "grid", value })));
+        }
+      } else {
+        layers.clear({ domain: "grid" });
+      }
 
       setMessage("正在查询...", false);
       const settled = await Promise.allSettled(jobs);
@@ -332,7 +403,14 @@
           continue;
         }
         const layer = item.value.value;
-        if (layer) lines.push(summarize(layer, `${item.value.domain} ${item.value.kind}`));
+        if (item.value.domain === "grid" && layer) {
+          if (layer.lines) lines.push(summarize(layer.lines, "grid line"));
+          if (layer.points) lines.push(summarize(layer.points, "grid point"));
+          if (layer.warning) errors.push(layer.warning);
+          lines.push(`grid spec: ${layer.spec}`);
+        } else if (layer) {
+          lines.push(summarize(layer, `${item.value.domain} ${item.value.kind}`));
+        }
       }
       lines.push(box ? `bbox: ${box}` : "bbox: (未使用)");
       lines.push(filter ? `filter: ${filter}` : "filter: (未使用)");
@@ -364,7 +442,7 @@
       queried = false;
       statusEl.textContent = "";
       detailEl.textContent = "点击面或点后, 按 __ext 反查站点或风点.";
-      setMessage("已清除光伏与风电图层.", false);
+      setMessage("已清除光伏, 风电和输电图层.", false);
     });
 
     document.getElementById("tiles").addEventListener("click", async () => {
@@ -384,7 +462,7 @@
         if (!response.ok) return false;
         const source = await response.text();
         new Function(source)();
-        return Boolean(getApiKey());
+        return Boolean(getApiKey() || getGridApiKey());
       } catch {
         return false;
       }
@@ -401,12 +479,10 @@
 
     if (!health) {
       proxyEl.textContent = "未检测到开发代理. 请在仓库根目录运行: python solar-wind/dev_server.py";
-    } else if (hasFileKey) {
-      proxyEl.textContent = "开发代理已连接. 密钥来自 config.local.js, 请求头为 x-api-key.";
-    } else if (health.keyFromEnv) {
-      proxyEl.textContent = "开发代理已连接. 浏览器未配置密钥, 将由 SOLAR_API_KEY 补上 x-api-key.";
     } else {
-      proxyEl.textContent = "开发代理已连接, 但还没有密钥. 复制 config.example.js 为 config.local.js, 或设置 SOLAR_API_KEY.";
+      const solarKey = hasFileKey ? "config.local.js" : health.keyFromEnv ? "SOLAR_API_KEY" : "未配置";
+      const gridKey = health.gridKeyFromEnv ? "GRID_API_KEY" : "未配置, 先按匿名请求";
+      proxyEl.textContent = `开发代理已连接. 光伏/风电密钥: ${solarKey}, 请求头 x-api-key. 输电密钥: ${gridKey}.`;
     }
 
     window.addEventListener("pagehide", () => {

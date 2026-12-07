@@ -5,6 +5,15 @@
 
 import { createSolarWindLayers } from "./solar-wind-layers.js";
 import { parseWkb } from "./wkb.js";
+import {
+  buildGridUrl,
+  chooseOperations,
+  gridExt,
+  operationsFromOpenApi,
+  slimGridRecord,
+  viewTooWide,
+  LINE_FALLBACK,
+} from "./grid-api.js";
 
 const failures = [];
 
@@ -104,6 +113,18 @@ class PointPrimitiveCollection {
   }
 }
 
+class PolylineCollection {
+  constructor() {
+    this.show = true;
+    this.added = [];
+  }
+
+  add(line) {
+    this.added.push(line);
+    return line;
+  }
+}
+
 class ScreenSpaceEventHandler {
   constructor() {
     this.fn = null;
@@ -135,6 +156,8 @@ globalThis.Cesium = {
   Color,
   PropertyBag,
   PointPrimitiveCollection,
+  PolylineCollection,
+  Material: { fromType: (type, opts) => ({ type, ...(opts || {}) }) },
   ScreenSpaceEventHandler,
   ScreenSpaceEventType: { LEFT_CLICK: 0 },
   HeightReference: { NONE: 0 },
@@ -432,13 +455,115 @@ const bareUrl = new URL(bare);
 assert(bareUrl.searchParams.get("decimate") == null, "decimate can be off");
 assert(bareUrl.searchParams.get("with_geometry") == null, "geometry flag can be off");
 
-let gridFailed = false;
+let gridNeedsView = false;
 try {
   await layers.loadGrid();
 } catch (error) {
-  gridFailed = /输电线未实现/.test(error.message);
+  gridNeedsView = /视口/.test(error.message);
 }
-assert(gridFailed, "grid placeholder rejects");
+assert(gridNeedsView, "grid requires a viewport");
+let gridTooWide = false;
+try {
+  await layers.loadGrid({ bbox: "0,0,40,40" });
+} catch (error) {
+  gridTooWide = /8 度/.test(error.message);
+}
+assert(gridTooWide, "grid refuses a country-sized viewport");
+
+const openapi = {
+  paths: {
+    "/v1/segments": {
+      get: {
+        operationId: "listSegments",
+        summary: "line segments",
+        parameters: [
+          { name: "country", in: "query" },
+          { name: "power_value", in: "query" },
+          { name: "format", in: "query" },
+          { name: "limit", in: "query" },
+          { name: "start_min_lon", in: "query" },
+          { name: "start_min_lat", in: "query" },
+          { name: "start_max_lon", in: "query" },
+          { name: "start_max_lat", in: "query" },
+          { name: "min_v", in: "query" },
+        ],
+      },
+    },
+    "/v1/segments/{segment_id}": { get: { operationId: "getSegment" } },
+    "/v1/substations": {
+      get: {
+        operationId: "listSubstations",
+        summary: "substation points",
+        parameters: [
+          { name: "country", in: "query" },
+          { name: "limit", in: "query" },
+          { name: "min_lon", in: "query" },
+          { name: "min_lat", in: "query" },
+          { name: "max_lon", in: "query" },
+          { name: "max_lat", in: "query" },
+          { name: "min_voltage_kv", in: "query" },
+        ],
+      },
+    },
+    "/v1/substations/{id}": { get: { operationId: "getSubstation" } },
+    "/v1/health": { get: { summary: "health" } },
+  },
+};
+const discovered = operationsFromOpenApi(openapi);
+const chosen = chooseOperations(discovered);
+assert(chosen.line.path === "/v1/segments", "openapi line path");
+assert(chosen.point.path === "/v1/substations", "openapi point path");
+assert(!discovered.ops.some((op) => op.path === "/v1/health"), "non spatial route ignored");
+const lineUrl = new URL(buildGridUrl("https://power-grid-api.prod.starintell-insight.com", chosen.line, {
+  bbox: "116.00000,39.00000,117.00000,40.00000",
+  country: "cn",
+  limit: 50000,
+  minV: 220000,
+  powerValue: "line",
+}));
+assert(lineUrl.pathname === "/v1/segments", "segment path");
+assert(lineUrl.searchParams.get("limit") === "10000", "grid limit cap");
+assert(lineUrl.searchParams.get("country") === "CN", "country code");
+assert(lineUrl.searchParams.get("start_min_lon") === "116", "segment bbox");
+assert(lineUrl.searchParams.get("format") === "geojson", "geojson format");
+assert(lineUrl.searchParams.get("min_v") === "220000", "min voltage volts");
+assert(lineUrl.searchParams.get("decimate") == null, "grid has no decimate");
+assert(!lineUrl.searchParams.has("x-api-key"), "grid key stays out of the query");
+const gridPointUrl = new URL(buildGridUrl("https://power-grid-api.prod.starintell-insight.com", chosen.point, {
+  bbox: "116.00000,39.00000,117.00000,40.00000",
+  limit: 1000,
+  minV: 220000,
+}));
+assert(gridPointUrl.pathname === "/v1/substations", "point path from openapi");
+assert(gridPointUrl.searchParams.get("min_lon") === "116", "point bbox");
+assert(gridPointUrl.searchParams.get("min_voltage_kv") === "220", "point voltage in kv");
+assert(viewTooWide("100,20,130,50"), "wide bbox");
+assert(!viewTooWide("116,39,117,40"), "city bbox");
+const fallbackUrl = buildGridUrl("https://power-grid-api.prod.starintell-insight.com", LINE_FALLBACK, {
+  bbox: "116,39,117,40",
+  limit: 100,
+  powerValue: "line",
+});
+assert(fallbackUrl.includes("/v1/segments?") && fallbackUrl.includes("power_value=line"), "fallback segments");
+const ext = gridExt("line", {
+  segment_id: "seg-9",
+  voltage: 500,
+  power_value: "line",
+  country: "CN",
+  name: "示例线",
+  geometry: { type: "LineString", coordinates: [[0, 0], [1, 1]] },
+  extra_secret: "nope",
+}, "/v1/segments");
+assert(ext.type === "grid_line" && ext.id === "seg-9" && ext.id_field === "segment_id", "grid stable id");
+assert(!JSON.stringify(ext).includes("extra_secret"), "grid ext drops unknown fields");
+assert(!JSON.stringify(ext).includes("LineString"), "grid ext drops geometry");
+const slim = slimGridRecord({
+  id: "sub-1",
+  name: "变电站",
+  geometry: { type: "Point", coordinates: [116.4, 39.9] },
+  voltage_v: 220000,
+});
+assert(slim.id === "sub-1" && slim.voltage_v === 220000 && !slim.geometry, "slim record");
 
 layers.destroy();
 assert(dataSources.length === 0 && primitives.length === 0, "destroy removes layers");
@@ -457,6 +582,124 @@ const noKey = createSolarWindLayers({
 await noKey.loadPoints({ domain: "solar", bbox: "0,0,1,1", limit: 1 });
 assert(!("x-api-key" in quiet[0]), "empty getApiKey does not send a header");
 noKey.destroy();
+
+const gridCalls = [];
+const gridHits = [];
+function jsonResponse(body, status = 200) {
+  return {
+    ok: status >= 200 && status < 300,
+    status,
+    json: async () => body,
+    text: async () => (typeof body === "string" ? body : JSON.stringify(body)),
+  };
+}
+globalThis.fetch = async (url, options = {}) => {
+  gridCalls.push({ url: String(url), headers: options.headers || {} });
+  const target = String(url);
+  if (target.includes("/openapi.json")) return jsonResponse(openapi);
+  if (target.includes("/v1/segments/seg-9")) {
+    return jsonResponse({
+      segment_id: "seg-9",
+      name: "示例线",
+      voltage: 500000,
+      country: "CN",
+      geometry: { type: "LineString", coordinates: [[1, 1], [2, 2]] },
+    });
+  }
+  if (target.includes("/v1/segments?")) {
+    return jsonResponse({
+      type: "FeatureCollection",
+      features: [{
+        type: "Feature",
+        geometry: { type: "LineString", coordinates: [[116.4, 39.9], [116.5, 39.95]] },
+        properties: {
+          segment_id: "seg-9",
+          voltage: 500000,
+          power_value: "line",
+          country: "CN",
+          name: "示例线",
+          note: "drop-me",
+        },
+      }],
+    });
+  }
+  if (target.includes("/v1/substations?")) {
+    return jsonResponse({
+      items: [{
+        id: "sub-1",
+        lon: 116.45,
+        lat: 39.92,
+        voltage_v: 220000,
+        name: "变电站",
+        country: "CN",
+        raw_geometry: "should-not-stick",
+      }],
+    });
+  }
+  throw new Error(`unexpected ${target}`);
+};
+const gridLayers = createSolarWindLayers({
+  viewer,
+  apiBase: "https://solar.dev.starintell-insight.com/api",
+  gridBase: "https://power-grid-api.prod.starintell-insight.com",
+  getApiKey: () => "solar-key-should-not-leak",
+  getGridApiKey: () => "",
+  parseWkb,
+  onGrid: (record, ref) => gridHits.push({ record, ref }),
+});
+gridLayers.installClick();
+const loaded = await gridLayers.loadGrid({
+  bbox: "116.00000,39.00000,117.00000,40.00000",
+  country: "CN",
+  limit: 1000,
+  minV: 220000,
+  powerValue: "line",
+  refreshSpec: true,
+});
+assert(loaded.lines && loaded.lines.added.length === 1, "draws one transmission line");
+assert(loaded.points && loaded.points.added.length === 1, "draws one transmission point");
+assert(loaded.lines.added[0].id.__ext.type === "grid_line" && loaded.lines.added[0].id.__ext.id === "seg-9", "line __ext");
+assert(!JSON.stringify(loaded.lines.added[0].id).includes("drop-me"), "line primitive stays slim");
+assert(loaded.points.added[0].id.__ext.type === "grid_point" && loaded.points.added[0].id.__ext.id === "sub-1", "point __ext");
+assert(loaded.points.added[0].position.lon === 116.45, "point coordinate");
+assert(gridCalls.every((call) => !("x-api-key" in call.headers)), "solar key is not forwarded to the grid host");
+assert(!gridCalls.some((call) => call.url.includes("decimate")), "grid query has no decimate");
+assert(!gridCalls.some((call) => call.url.includes("/points/by-fid")), "grid load does not use the solar point route");
+
+gridCalls.length = 0;
+pickResponses.push([{ id: loaded.lines.added[0].id }]);
+await globalThis.__solarClick({ position: { x: 4, y: 4 } });
+assert(gridHits.length === 1 && gridHits[0].record.name === "示例线", "grid click shows the line");
+assert(!gridHits[0].record.geometry, "grid click drops geometry");
+assert(gridCalls.some((call) => call.url.includes("/v1/segments/seg-9")), "grid click uses the stable id");
+assert(!gridCalls.some((call) => call.url.includes("/points/by-fid")), "grid click does not call by-fid");
+
+const fallbackCalls = [];
+globalThis.fetch = async (url) => {
+  fallbackCalls.push(String(url));
+  if (String(url).includes("openapi")) return jsonResponse("missing", 404);
+  if (String(url).includes("/v1/segments")) return jsonResponse({ type: "FeatureCollection", features: [] });
+  throw new Error(`unexpected fallback ${url}`);
+};
+const fallbackLayers = createSolarWindLayers({
+  viewer,
+  gridBase: "https://power-grid-api.prod.starintell-insight.com",
+  getApiKey: () => "solar-key-should-not-leak",
+  getGridApiKey: () => "",
+  parseWkb,
+});
+const fallback = await fallbackLayers.loadGrid({
+  bbox: "116,39,117,40",
+  limit: 100,
+  powerValue: "line",
+  refreshSpec: true,
+});
+assert(fallback.lines, "fallback still draws the line layer");
+assert(/OpenAPI/.test(fallback.warning), "missing point path is explained");
+assert(fallbackCalls.some((url) => url.includes("/v1/segments?")), "fallback calls segments");
+assert(!fallbackCalls.some((url) => url.includes("/v1/points") || url.includes("/v1/substations")), "fallback does not invent a point url");
+fallbackLayers.destroy();
+gridLayers.destroy();
 
 if (failures.length) {
   console.error(failures.join("\n"));

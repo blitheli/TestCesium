@@ -18,7 +18,9 @@
 - 光伏, 风电, GRW 各用自己的 dataSource / primitive. 替换某一域时不清除另一域.
 - 查询带 `filter`, 可选 `bbox`, 默认 `decimate=true`. 视口在 `camera.moveEnd` 后 300ms 刷新.
 - 3D Tiles 只保留 `loadFaceTiles()`, URL 用说明里的示例, 不在打开页面时自动加载.
-- 输电线只留 `loadGrid()` 拒绝, 页面按钮禁用. 全国线段没有 decimate, 这次不做.
+- 输电走单独的 `/grid-api` 代理, 基地址是 `https://power-grid-api.prod.starintell-insight.com`. 不把光伏密钥转过去.
+- 线的保底是说明里的 `GET /v1/segments`. 点只从 OpenAPI 里带空间参数的点类 GET 选择, 读不到文档时不猜路径.
+- 视口超过 8 度不请求. `limit` 最大 10000. `__ext` 只留稳定 ID 和少数显示字段.
 
 ## Cesium
 
