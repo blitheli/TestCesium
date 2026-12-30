@@ -1,0 +1,38 @@
+{
+  "synthetic": true,
+  "note": "Analytic CFD-like field, not a Fluent or SU2 solution.",
+  "grid": [
+    32,
+    32,
+    64
+  ],
+  "halfAxesMeters": [
+    12.0,
+    12.0,
+    28.0
+  ],
+  "origin": {
+    "longitude": 100.291,
+    "latitude": 40.958,
+    "height": 1600.0
+  },
+  "fields": {
+    "mach": {
+      "min": 0.0,
+      "max": 1.7691830071862191
+    },
+    "pressure": {
+      "min": 0.9582238220933379,
+      "max": 3.2206272239891476
+    },
+    "temperature": {
+      "min": 1.0,
+      "max": 1.8564312013577369
+    },
+    "solid": {
+      "min": 0.0,
+      "max": 1.0
+    }
+  },
+  "machInf": 1.35
+}

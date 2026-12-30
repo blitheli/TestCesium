@@ -1,0 +1,352 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>CFD 体素可视化示例</title>
+  <script src="https://cesium.com/downloads/cesiumjs/releases/1.140/Build/Cesium/Cesium.js"></script>
+  <link href="https://cesium.com/downloads/cesiumjs/releases/1.140/Build/Cesium/Widgets/widgets.css" rel="stylesheet" />
+  <style>
+    html, body, #cesiumContainer {
+      width: 100%;
+      height: 100%;
+      margin: 0;
+      padding: 0;
+      overflow: hidden;
+    }
+
+    #panel {
+      position: absolute;
+      top: 12px;
+      left: 12px;
+      z-index: 10;
+      width: min(380px, calc(100vw - 24px));
+      max-height: calc(100% - 24px);
+      overflow: auto;
+      padding: 12px 14px 14px;
+      border-radius: 8px;
+      background: rgba(16, 18, 24, 0.88);
+      color: #f4f7fb;
+      font-family: "Microsoft YaHei", "PingFang SC", "Noto Sans CJK SC", sans-serif;
+      font-size: 13px;
+      line-height: 1.45;
+      box-shadow: 0 12px 40px rgba(0, 0, 0, 0.28);
+    }
+
+    #panel h1 {
+      margin: 0 0 8px;
+      font-size: 16px;
+    }
+
+    #panel p, #panel label {
+      margin: 0 0 8px;
+    }
+
+    .note {
+      color: #f0c36a;
+    }
+
+    .row {
+      display: grid;
+      grid-template-columns: 88px 1fr 52px;
+      gap: 8px;
+      align-items: center;
+      margin-bottom: 8px;
+    }
+
+    .row span:last-child {
+      text-align: right;
+      font-variant-numeric: tabular-nums;
+    }
+
+    select, button {
+      width: 100%;
+      margin-bottom: 8px;
+      padding: 6px 8px;
+      border: 1px solid rgba(255, 255, 255, 0.18);
+      border-radius: 6px;
+      background: rgba(255, 255, 255, 0.08);
+      color: #f4f7fb;
+    }
+
+    button {
+      cursor: pointer;
+    }
+
+    #status {
+      color: #9ad7c8;
+      min-height: 1.4em;
+    }
+
+    #legend {
+      height: 12px;
+      margin: 4px 0 10px;
+      border-radius: 999px;
+      background: linear-gradient(90deg, #2030c8, #20b0e0, #40d060, #f0d020, #e03020);
+    }
+  </style>
+</head>
+<body>
+  <div id="cesiumContainer"></div>
+  <aside id="panel">
+    <h1>CFD 体素可视化</h1>
+    <p class="note">示例数据为合成标量场, 不是 Fluent 或 SU2 计算结果. 用来演示 CesiumJS 实验性 VoxelPrimitive 如何显示马赫数, 压力和温度体数据.</p>
+    <p id="status">正在加载 3D Tiles 体素...</p>
+    <label for="fieldSelect">标量场</label>
+    <select id="fieldSelect">
+      <option value="0">马赫数 Mach</option>
+      <option value="1">压力比 p/p_inf</option>
+      <option value="2">温度比 T/T_inf</option>
+    </select>
+    <div id="legend" aria-hidden="true"></div>
+    <div class="row">
+      <span>阈值下限</span>
+      <input id="threshold" type="range" min="0" max="1" step="0.01" value="0" />
+      <span id="thresholdValue">0.00</span>
+    </div>
+    <div class="row">
+      <span>不透明度</span>
+      <input id="opacity" type="range" min="0.05" max="0.85" step="0.01" value="0.28" />
+      <span id="opacityValue">0.28</span>
+    </div>
+    <label for="sliceMode">切面</label>
+    <select id="sliceMode">
+      <option value="none">全场体显示</option>
+      <option value="x">X 切面</option>
+      <option value="y">Y 切面</option>
+      <option value="z">Z 切面</option>
+      <option value="half">半剖</option>
+    </select>
+    <div class="row">
+      <span>切面位置</span>
+      <input id="slicePos" type="range" min="-1" max="1" step="0.01" value="0" />
+      <span id="sliceValue">0.00</span>
+    </div>
+    <label><input id="showRocket" type="checkbox" checked /> 叠加 simpleRocket 模型</label>
+    <label><input id="nearest" type="checkbox" /> 最近邻采样</label>
+    <button id="flyButton" type="button">回到体数据</button>
+  </aside>
+  <script type="module">
+    Cesium.Ion.defaultAccessToken = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJqdGkiOiI4M2ZhYzM4My1lN2NhLTRjNTktODY1OC1jZDdmOTU3Y2ZjMGEiLCJpZCI6MTMwNTAsInNjb3BlcyI6WyJhc3IiLCJnYyJdLCJpYXQiOjE1NjI0NzA5NzB9.rRTs6chsWJdo9KNYe5VjJj2fUzMHeniIJvFQOd0aLJU";
+
+    const ORIGIN = { longitude: 100.291, latitude: 40.958, height: 1600.0 };
+    const FIELD_META = [
+      { key: "mach", min: 0.0, max: 2.2 },
+      { key: "pressure", min: 0.4, max: 3.4 },
+      { key: "temperature", min: 0.7, max: 2.0 },
+    ];
+
+    const statusEl = document.getElementById("status");
+    const fieldSelect = document.getElementById("fieldSelect");
+    const thresholdInput = document.getElementById("threshold");
+    const opacityInput = document.getElementById("opacity");
+    const sliceMode = document.getElementById("sliceMode");
+    const slicePos = document.getElementById("slicePos");
+    const showRocket = document.getElementById("showRocket");
+    const nearest = document.getElementById("nearest");
+
+    const viewer = new Cesium.Viewer("cesiumContainer", {
+      animation: false,
+      timeline: false,
+      geocoder: false,
+      baseLayerPicker: false,
+      sceneModePicker: false,
+      terrain: Cesium.Terrain.fromWorldTerrain(),
+    });
+    viewer.scene.globe.depthTestAgainstTerrain = false;
+    viewer.scene.screenSpaceCameraController.enableCollisionDetection = false;
+    viewer.extend(Cesium.viewerVoxelInspectorMixin);
+
+    const customShader = new Cesium.CustomShader({
+      uniforms: {
+        u_field: { type: Cesium.UniformType.FLOAT, value: 0.0 },
+        u_min: { type: Cesium.UniformType.FLOAT, value: 0.0 },
+        u_max: { type: Cesium.UniformType.FLOAT, value: 2.2 },
+        u_threshold: { type: Cesium.UniformType.FLOAT, value: 0.0 },
+        u_opacity: { type: Cesium.UniformType.FLOAT, value: 0.28 },
+      },
+      fragmentShaderText: `
+        vec3 colormap(float t) {
+          t = clamp(t, 0.0, 1.0);
+          vec3 c0 = vec3(0.12, 0.18, 0.78);
+          vec3 c1 = vec3(0.12, 0.70, 0.88);
+          vec3 c2 = vec3(0.25, 0.82, 0.38);
+          vec3 c3 = vec3(0.94, 0.82, 0.12);
+          vec3 c4 = vec3(0.88, 0.18, 0.12);
+          if (t < 0.25) return mix(c0, c1, t / 0.25);
+          if (t < 0.50) return mix(c1, c2, (t - 0.25) / 0.25);
+          if (t < 0.75) return mix(c2, c3, (t - 0.50) / 0.25);
+          return mix(c3, c4, (t - 0.75) / 0.25);
+        }
+
+        void fragmentMain(FragmentInput fsInput, inout czm_modelMaterial material) {
+          if (fsInput.metadata.solid > 0.5) {
+            material.alpha = 0.0;
+            return;
+          }
+
+          float value = fsInput.metadata.mach;
+          if (u_field > 1.5) {
+            value = fsInput.metadata.temperature;
+          } else if (u_field > 0.5) {
+            value = fsInput.metadata.pressure;
+          }
+
+          float t = (value - u_min) / max(u_max - u_min, 1.0e-5);
+          if (t < u_threshold) {
+            material.alpha = 0.0;
+            return;
+          }
+
+          material.diffuse = colormap(t);
+          float thickness = max(fsInput.voxel.travelDistance * 18.0, 0.15);
+          material.alpha = 1.0 - pow(1.0 - u_opacity, thickness);
+        }
+      `,
+    });
+
+    const rocket = viewer.entities.add({
+      name: "simpleRocket",
+      position: Cesium.Cartesian3.fromDegrees(ORIGIN.longitude, ORIGIN.latitude, ORIGIN.height),
+      model: {
+        uri: "../model/simpleRocket.glb",
+        scale: 2.4,
+        minimumPixelSize: 48,
+      },
+    });
+
+    let voxelPrimitive;
+
+    function currentField() {
+      return FIELD_META[Number(fieldSelect.value)] || FIELD_META[0];
+    }
+
+    function applyShaderUniforms() {
+      const field = currentField();
+      customShader.setUniform("u_field", Number(fieldSelect.value));
+      customShader.setUniform("u_min", field.min);
+      customShader.setUniform("u_max", field.max);
+      customShader.setUniform("u_threshold", Number(thresholdInput.value));
+      customShader.setUniform("u_opacity", Number(opacityInput.value));
+      document.getElementById("thresholdValue").textContent = Number(thresholdInput.value).toFixed(2);
+      document.getElementById("opacityValue").textContent = Number(opacityInput.value).toFixed(2);
+      document.getElementById("sliceValue").textContent = Number(slicePos.value).toFixed(2);
+    }
+
+    function applyClipping() {
+      if (!voxelPrimitive) {
+        return;
+      }
+      const shapeMin = voxelPrimitive.minBounds;
+      const shapeMax = voxelPrimitive.maxBounds;
+      const minBounds = shapeMin.clone();
+      const maxBounds = shapeMax.clone();
+      const axis = sliceMode.value;
+      const t = (Number(slicePos.value) + 1.0) * 0.5;
+      if (axis === "x" || axis === "y" || axis === "z") {
+        const thickness = 1.6;
+        const center = Cesium.Math.lerp(shapeMin[axis], shapeMax[axis], t);
+        minBounds[axis] = Cesium.Math.clamp(center - thickness, shapeMin[axis], shapeMax[axis]);
+        maxBounds[axis] = Cesium.Math.clamp(center + thickness, shapeMin[axis], shapeMax[axis]);
+      } else if (axis === "half") {
+        minBounds.x = Cesium.Math.lerp(shapeMin.x, shapeMax.x, t);
+      }
+      voxelPrimitive.minClippingBounds = minBounds;
+      voxelPrimitive.maxClippingBounds = maxBounds;
+    }
+
+    function flyToVolume() {
+      if (!voxelPrimitive) {
+        return;
+      }
+      viewer.camera.flyToBoundingSphere(voxelPrimitive.boundingSphere, {
+        duration: 0.8,
+        offset: new Cesium.HeadingPitchRange(
+          Cesium.Math.toRadians(35.0),
+          Cesium.Math.toRadians(-18.0),
+          120.0,
+        ),
+      });
+    }
+
+    async function loadMeta() {
+      try {
+        const response = await fetch("./data/meta.json");
+        if (!response.ok) {
+          return;
+        }
+        const meta = await response.json();
+        FIELD_META[0].min = meta.fields.mach.min;
+        FIELD_META[0].max = meta.fields.mach.max;
+        FIELD_META[1].min = meta.fields.pressure.min;
+        FIELD_META[1].max = meta.fields.pressure.max;
+        FIELD_META[2].min = meta.fields.temperature.min;
+        FIELD_META[2].max = meta.fields.temperature.max;
+      } catch (error) {
+        console.warn("meta.json not loaded", error);
+      }
+    }
+
+    async function loadVoxels() {
+      await loadMeta();
+      const provider = await Cesium.Cesium3DTilesVoxelProvider.fromUrl("./data/tileset.json");
+      voxelPrimitive = viewer.scene.primitives.add(
+        new Cesium.VoxelPrimitive({
+          provider: provider,
+          customShader: customShader,
+        }),
+      );
+      voxelPrimitive.nearestSampling = nearest.checked;
+      voxelPrimitive.stepSize = 0.6;
+      voxelPrimitive.depthTest = false;
+      voxelPrimitive.customShaderCompilationEvent.addEventListener(function (shader, status) {
+        if (status && status.success === false) {
+          console.error("voxel shader compile failed", status);
+          statusEl.textContent = "体素着色器编译失败, 请查看控制台.";
+        }
+      });
+      viewer.voxelInspector.viewModel.voxelPrimitive = voxelPrimitive;
+      applyShaderUniforms();
+      let framed = false;
+      function frameVolume() {
+        if (framed) {
+          return;
+        }
+        framed = true;
+        applyClipping();
+        flyToVolume();
+        statusEl.textContent = "已加载合成 CFD 体素: 32 x 32 x 64, 3D Tiles 1.1 + 3DTILES_content_voxels.";
+      }
+      voxelPrimitive.initialTilesLoaded.addEventListener(frameVolume);
+      voxelPrimitive.tileLoad.addEventListener(frameVolume);
+      statusEl.textContent = "体素已创建, 等待首批瓦片...";
+    }
+
+    fieldSelect.addEventListener("change", applyShaderUniforms);
+    thresholdInput.addEventListener("input", applyShaderUniforms);
+    opacityInput.addEventListener("input", applyShaderUniforms);
+    sliceMode.addEventListener("change", function () {
+      applyClipping();
+      applyShaderUniforms();
+    });
+    slicePos.addEventListener("input", function () {
+      applyClipping();
+      applyShaderUniforms();
+    });
+    showRocket.addEventListener("change", function () {
+      rocket.show = showRocket.checked;
+    });
+    nearest.addEventListener("change", function () {
+      if (voxelPrimitive) {
+        voxelPrimitive.nearestSampling = nearest.checked;
+      }
+    });
+    document.getElementById("flyButton").addEventListener("click", flyToVolume);
+
+    loadVoxels().catch(function (error) {
+      console.error(error);
+      statusEl.textContent = "体素加载失败: " + error;
+    });
+  </script>
+</body>
+</html>

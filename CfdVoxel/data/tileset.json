@@ -1,0 +1,121 @@
+{
+  "asset": {
+    "version": "1.1"
+  },
+  "schema": {
+    "id": "voxel",
+    "classes": {
+      "voxel": {
+        "properties": {
+          "mach": {
+            "type": "SCALAR",
+            "componentType": "FLOAT32"
+          },
+          "pressure": {
+            "type": "SCALAR",
+            "componentType": "FLOAT32"
+          },
+          "temperature": {
+            "type": "SCALAR",
+            "componentType": "FLOAT32"
+          },
+          "solid": {
+            "type": "SCALAR",
+            "componentType": "FLOAT32"
+          }
+        }
+      }
+    }
+  },
+  "statistics": {
+    "classes": {
+      "voxel": {
+        "count": 65536,
+        "properties": {
+          "mach": {
+            "min": 0.0,
+            "max": 1.7691830071862191
+          },
+          "pressure": {
+            "min": 0.9582238220933379,
+            "max": 3.2206272239891476
+          },
+          "temperature": {
+            "min": 1.0,
+            "max": 1.8564312013577369
+          },
+          "solid": {
+            "min": 0.0,
+            "max": 1.0
+          }
+        }
+      }
+    }
+  },
+  "geometricError": 0.0,
+  "root": {
+    "boundingVolume": {
+      "box": [
+        0.0,
+        0.0,
+        0.0,
+        12.0,
+        0.0,
+        0.0,
+        0.0,
+        12.0,
+        0.0,
+        0.0,
+        0.0,
+        28.0
+      ]
+    },
+    "geometricError": 0.0,
+    "refine": "REPLACE",
+    "transform": [
+      -0.9839131119815038,
+      -0.17864766461074363,
+      0.0,
+      0.0,
+      0.11710454846628156,
+      -0.644960576225292,
+      0.7551902937959727,
+      0.0,
+      -0.1349129823233519,
+      0.7430416321070216,
+      0.6555056217580079,
+      0.0,
+      -861949.6228886493,
+      4747241.09982377,
+      4159950.7364826356,
+      1.0
+    ],
+    "content": {
+      "uri": "tiles/{level}/{x}/{y}/{z}.gltf",
+      "extensions": {
+        "3DTILES_content_voxels": {
+          "dimensions": [
+            32,
+            32,
+            64
+          ],
+          "class": "voxel"
+        }
+      }
+    },
+    "implicitTiling": {
+      "subdivisionScheme": "OCTREE",
+      "subtreeLevels": 1,
+      "availableLevels": 1,
+      "subtrees": {
+        "uri": "subtrees/{level}/{x}/{y}/{z}.json"
+      }
+    }
+  },
+  "extensionsUsed": [
+    "3DTILES_content_voxels"
+  ],
+  "extensionsRequired": [
+    "3DTILES_content_voxels"
+  ]
+}

@@ -1,0 +1,197 @@
+{
+  "asset": {
+    "version": "2.0"
+  },
+  "extensionsUsed": [
+    "EXT_primitive_voxels",
+    "EXT_structural_metadata"
+  ],
+  "extensionsRequired": [
+    "EXT_primitive_voxels",
+    "EXT_structural_metadata"
+  ],
+  "extensions": {
+    "EXT_structural_metadata": {
+      "schema": {
+        "classes": {
+          "voxel": {
+            "properties": {
+              "mach": {
+                "type": "SCALAR",
+                "componentType": "FLOAT32"
+              },
+              "pressure": {
+                "type": "SCALAR",
+                "componentType": "FLOAT32"
+              },
+              "temperature": {
+                "type": "SCALAR",
+                "componentType": "FLOAT32"
+              },
+              "solid": {
+                "type": "SCALAR",
+                "componentType": "FLOAT32"
+              }
+            }
+          }
+        }
+      },
+      "propertyAttributes": [
+        {
+          "class": "voxel",
+          "properties": {
+            "mach": {
+              "attribute": "_MACH"
+            },
+            "pressure": {
+              "attribute": "_PRESSURE"
+            },
+            "temperature": {
+              "attribute": "_TEMPERATURE"
+            },
+            "solid": {
+              "attribute": "_SOLID"
+            }
+          }
+        }
+      ]
+    }
+  },
+  "scene": 0,
+  "scenes": [
+    {
+      "nodes": [
+        0
+      ]
+    }
+  ],
+  "nodes": [
+    {
+      "mesh": 0
+    }
+  ],
+  "meshes": [
+    {
+      "primitives": [
+        {
+          "attributes": {
+            "_MACH": 0,
+            "_PRESSURE": 1,
+            "_TEMPERATURE": 2,
+            "_SOLID": 3
+          },
+          "mode": 2147483647,
+          "extensions": {
+            "EXT_primitive_voxels": {
+              "shape": 0,
+              "dimensions": [
+                32,
+                64,
+                32
+              ]
+            },
+            "EXT_structural_metadata": {
+              "propertyAttributes": [
+                0
+              ]
+            }
+          }
+        }
+      ]
+    }
+  ],
+  "accessors": [
+    {
+      "bufferView": 0,
+      "byteOffset": 0,
+      "componentType": 5126,
+      "count": 65536,
+      "min": [
+        0.0
+      ],
+      "max": [
+        1.7691830071862191
+      ],
+      "type": "SCALAR"
+    },
+    {
+      "bufferView": 1,
+      "byteOffset": 0,
+      "componentType": 5126,
+      "count": 65536,
+      "min": [
+        0.9582238220933379
+      ],
+      "max": [
+        3.2206272239891476
+      ],
+      "type": "SCALAR"
+    },
+    {
+      "bufferView": 2,
+      "byteOffset": 0,
+      "componentType": 5126,
+      "count": 65536,
+      "min": [
+        1.0
+      ],
+      "max": [
+        1.8564312013577369
+      ],
+      "type": "SCALAR"
+    },
+    {
+      "bufferView": 3,
+      "byteOffset": 0,
+      "componentType": 5126,
+      "count": 65536,
+      "min": [
+        0.0
+      ],
+      "max": [
+        1.0
+      ],
+      "type": "SCALAR"
+    }
+  ],
+  "bufferViews": [
+    {
+      "buffer": 0,
+      "byteOffset": 0,
+      "byteLength": 262144
+    },
+    {
+      "buffer": 1,
+      "byteOffset": 0,
+      "byteLength": 262144
+    },
+    {
+      "buffer": 2,
+      "byteOffset": 0,
+      "byteLength": 262144
+    },
+    {
+      "buffer": 3,
+      "byteOffset": 0,
+      "byteLength": 262144
+    }
+  ],
+  "buffers": [
+    {
+      "uri": "mach.bin",
+      "byteLength": 262144
+    },
+    {
+      "uri": "pressure.bin",
+      "byteLength": 262144
+    },
+    {
+      "uri": "temperature.bin",
+      "byteLength": 262144
+    },
+    {
+      "uri": "solid.bin",
+      "byteLength": 262144
+    }
+  ]
+}
