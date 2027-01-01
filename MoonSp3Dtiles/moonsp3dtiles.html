@@ -25,7 +25,7 @@
         top: 12px;
         left: 12px;
         z-index: 10;
-        width: min(360px, calc(100vw - 24px));
+        width: min(380px, calc(100vw - 24px));
         padding: 12px 14px;
         border-radius: 8px;
         background: rgba(16, 18, 24, 0.82);
@@ -90,7 +90,7 @@
     <aside id="panel">
       <h1>月球南极本地 3D Tiles</h1>
       <p>
-        本地切片 ldem80s (AgTerrain2Tiles), 约 80°S 以南. 数据通过目录联接读取 F:\GIS\out\ldem80s, 未复制.
+        本地切片 ldem80s. 优先加载处理后的 ldem80s_lit. 拖动时间轴可看明暗随太阳移动. 阴影亮度压到接近月面黑.
       </p>
       <p id="status">正在加载本地南极 3D Tiles...</p>
       <div class="actions">
@@ -105,6 +105,9 @@
       const moon = Cesium.Ellipsoid.MOON;
       // fromDegrees 默认读 Ellipsoid.default, 必须在创建 Viewer 之前换成月球.
       Cesium.Ellipsoid.default = moon;
+      // 太阳方向默认按地球固定系计算, 月球场景必须改成月固系, 否则明暗会按地球日重复.
+      Cesium.Transforms.computeIcrfToCentralBodyFixedMatrix =
+        Cesium.Transforms.computeIcrfToMoonFixedMatrix;
 
       const places = {
         pole: {
@@ -132,11 +135,63 @@
 
       const statusEl = document.getElementById("status");
       const coordEl = document.getElementById("coord");
+      const query = new URLSearchParams(window.location.search);
+      const tilesetCandidates = query.get("tileset")
+        ? [query.get("tileset")]
+        : ["./ldem80s_lit/tileset.json", "./ldem80s/tileset.json"];
+
+      const lunarShader = new Cesium.CustomShader({
+        lightingModel: Cesium.LightingModel.UNLIT,
+        translucencyMode: Cesium.CustomShaderTranslucencyMode.OPAQUE,
+        uniforms: {
+          u_lightGain: {
+            type: Cesium.UniformType.FLOAT,
+            value: 1.35,
+          },
+          u_ambient: {
+            type: Cesium.UniformType.FLOAT,
+            value: 0.012,
+          },
+        },
+        fragmentShaderText: `
+          float lunarLambert(float mu0, float mu, float phase) {
+            float weight = clamp(1.0 - phase / czm_pi, 0.0, 1.0);
+            float lommel = 2.0 * mu0 / max(mu0 + mu, 1.0e-4);
+            return (1.0 - weight) * mu0 + weight * lommel;
+          }
+
+          void fragmentMain(FragmentInput fsInput, inout czm_modelMaterial material) {
+            vec3 positionEC = fsInput.attributes.positionEC;
+            vec3 lightEC = normalize(czm_lightDirectionEC);
+            vec3 viewEC = normalize(-positionEC);
+            vec3 normalEC;
+            #ifdef HAS_NORMALS
+              normalEC = normalize(fsInput.attributes.normalEC);
+            #else
+              normalEC = normalize(cross(dFdx(positionEC), dFdy(positionEC)));
+            #endif
+            if (dot(normalEC, viewEC) < 0.0) {
+              normalEC = -normalEC;
+            }
+            float mu0 = max(dot(normalEC, lightEC), 0.0);
+            float mu = max(dot(normalEC, viewEC), 0.0);
+            float phase = acos(clamp(dot(lightEC, viewEC), -1.0, 1.0));
+            float shade = lunarLambert(mu0, mu, phase);
+            material.diffuse = material.diffuse * (u_ambient + u_lightGain * shade);
+            material.specular = vec3(0.0);
+            material.roughness = 1.0;
+          }
+        `,
+      });
 
       const viewer = new Cesium.Viewer("cesiumContainer", {
         ellipsoid: moon,
         globe: false,
         skyAtmosphere: false,
+        shadows: true,
+        shouldAnimate: false,
+        animation: true,
+        timeline: true,
         skyBox: new Cesium.SkyBox({
           sources: {
             positiveX: Cesium.buildModuleUrl("Assets/Textures/SkyBox/tycho2t3_80_px.jpg"),
@@ -150,8 +205,6 @@
         sceneModePicker: false,
         baseLayerPicker: false,
         geocoder: false,
-        animation: false,
-        timeline: false,
         navigationHelpButton: false,
         contextOptions: {
           webgl: {
@@ -164,7 +217,26 @@
         viewer.scene.moon.show = false;
       }
       viewer.scene.backgroundColor = Cesium.Color.BLACK;
-      viewer.scene.light = new Cesium.SunLight();
+      viewer.scene.light = new Cesium.SunLight({ intensity: 2.0 });
+      viewer.scene.highDynamicRange = false;
+
+      const start = Cesium.JulianDate.fromIso8601("2026-12-12T00:00:00Z");
+      const stop = Cesium.JulianDate.addDays(start, 29.53, new Cesium.JulianDate());
+      viewer.clock.startTime = Cesium.JulianDate.clone(start);
+      viewer.clock.stopTime = Cesium.JulianDate.clone(stop);
+      viewer.clock.currentTime = Cesium.JulianDate.clone(start);
+      viewer.clock.clockRange = Cesium.ClockRange.LOOP_STOP;
+      viewer.clock.multiplier = 3600;
+      viewer.timeline.zoomTo(start, stop);
+
+      viewer.shadows = true;
+      const shadowMap = viewer.shadowMap;
+      shadowMap.enabled = true;
+      shadowMap.darkness = 0.02;
+      shadowMap.softShadows = false;
+      shadowMap.fadingEnabled = false;
+      shadowMap.maximumDistance = 2500000.0;
+      shadowMap.size = 2048;
 
       function destination(place) {
         return Cesium.Cartesian3.fromDegrees(place.lon, place.lat, place.height, moon);
@@ -272,17 +344,39 @@
         coordEl.textContent = "lon " + lon + ", lat " + lat + ", h " + cartographic.height.toFixed(0) + " m";
       }, Cesium.ScreenSpaceEventType.MOUSE_MOVE);
 
+      async function loadFirstTileset(urls) {
+        let lastError = null;
+        for (const url of urls) {
+          try {
+            const tileset = await Cesium.Cesium3DTileset.fromUrl(url, {
+              customShader: lunarShader,
+              shadows: Cesium.ShadowMode.ENABLED,
+            });
+            return { tileset, url };
+          } catch (error) {
+            lastError = error;
+          }
+        }
+        throw lastError || new Error("no tileset url");
+      }
+
       try {
-        const tileset = await Cesium.Cesium3DTileset.fromUrl("./ldem80s/tileset.json");
+        const loaded = await loadFirstTileset(tilesetCandidates);
+        const tileset = loaded.tileset;
+        tileset.customShader = lunarShader;
+        tileset.shadows = Cesium.ShadowMode.ENABLED;
         viewer.scene.primitives.add(tileset);
         window.tileset = tileset;
+        window.lunarShader = lunarShader;
         const sphere = tileset.boundingSphere;
         const carto = moon.cartesianToCartographic(sphere.center);
         const lat = carto ? Cesium.Math.toDegrees(carto.latitude).toFixed(3) : "?";
         const lon = carto ? Cesium.Math.toDegrees(carto.longitude).toFixed(3) : "?";
         const radius = sphere.radius.toFixed(0);
+        const lit = loaded.url.indexOf("ldem80s_lit") >= 0 || query.get("tileset");
         statusEl.textContent =
-          "本地南极 3D Tiles 已加入. 包围球中心 lon " + lon + ", lat " + lat + ", 半径 " + radius + " m";
+          (lit ? "已加载处理后的南极瓦片. " : "已加载原始南极瓦片, 底色仍可能是烘焙山体阴影. ") +
+          "包围球中心 lon " + lon + ", lat " + lat + ", 半径 " + radius + " m. 拖动时间轴查看太阳方向.";
         tileset.tileFailed.addEventListener((error) => {
           statusEl.classList.add("error");
           statusEl.textContent = "瓦片加载失败: " + (error && error.message ? error.message : error.url);
