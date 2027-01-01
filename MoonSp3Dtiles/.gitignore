@@ -1,0 +1,12 @@
+ldem80s/
+ldem80s_lit/
+out/
+*.tif
+*.tiff
+*.img
+*.IMG
+*.lbl
+*.LBL
+__pycache__/
+*.pyc
+.sample_work/
